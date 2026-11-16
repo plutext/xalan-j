@@ -20,6 +20,12 @@
  */
 package org.docx4j.org.apache.xml.dtm.ref;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.IdentityHashMap;
+import java.util.List;
+
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.transform.Source;
@@ -108,6 +114,27 @@ public class DTMManagerDefault extends DTMManager
   int m_dtm_offsets[] = new int[256];
 
   /**
+   * The DOM2DTMs this manager manages, by the DOM node each is rooted at, in the order
+   * they were added. A DOM2DTM holds a node only if its root is that node or one of the
+   * node's ancestors, so getDTMHandleFromNode looks up the node's ancestors here instead
+   * of asking every DTM. (Asking every DTM made a transform quadratic in the number of
+   * DOM results its extension functions return: each result gets a DOM2DTM of its own,
+   * and none is released before the transform ends.)
+   */
+  private final IdentityHashMap<Node, List<DOM2DTM>> m_dom2dtmsByRoot =
+    new IdentityHashMap<Node, List<DOM2DTM>>();
+
+  /** For each DOM2DTM in m_dom2dtmsByRoot, its root and its base DTM ID. */
+  private final IdentityHashMap<DOM2DTM, Object[]> m_dom2dtmRootAndId =
+    new IdentityHashMap<DOM2DTM, Object[]>();
+
+  /**
+   * Where getFirstFreeDTMID starts looking: no ID below it is free, unless m_dtms
+   * was changed other than by addDTM and release.
+   */
+  private int m_firstFreeDTMIDHint = 1;
+
+  /**
    * The cache for XMLReader objects to be used if the user did not
    * supply an XMLReader for a SAXSource or supplied a StreamSource.
    */
@@ -172,24 +199,46 @@ public class DTMManagerDefault extends DTMManager
 		
     m_dtms[id] = dtm;
 		m_dtm_offsets[id]=offset;
+    if (offset == 0 && dtm instanceof DOM2DTM && !m_dom2dtmRootAndId.containsKey(dtm))
+    {
+      DOM2DTM d = (DOM2DTM) dtm;
+      Node root = d.getNode(d.getDocument());
+      m_dom2dtmRootAndId.put(d, new Object[] { root, Integer.valueOf(id) });
+      List<DOM2DTM> rooted = m_dom2dtmsByRoot.get(root);
+      if (rooted == null)
+      {
+        rooted = new ArrayList<DOM2DTM>(1);
+        m_dom2dtmsByRoot.put(root, rooted);
+      }
+      rooted.add(d);
+    }
     dtm.documentRegistration();
 		// The DTM should have been told who its manager was when we created it.
 		// Do we need to allow for adopting DTMs _not_ created by this manager?
   }
 
+  /** The DTM ID a DOM2DTM in m_dom2dtmRootAndId was added with at offset 0. */
+  private int baseDTMID(DOM2DTM dtm)
+  {
+    return ((Integer) m_dom2dtmRootAndId.get(dtm)[1]).intValue();
+  }
+
   /**
-   * Get the first free DTM ID available. %OPT% Linear search is inefficient!
+   * Get the first free DTM ID available. The search starts where the last one
+   * ended, or at the lowest ID released since.
    */
   synchronized public int getFirstFreeDTMID()
   {
     int n = m_dtms.length;
-    for (int i = 1; i < n; i++)
+    for (int i = m_firstFreeDTMIDHint; i < n; i++)
     {
       if(null == m_dtms[i])
       {
+        m_firstFreeDTMIDHint = i;
         return i;
       }
     }
+    m_firstFreeDTMIDHint = n;
 		return n; // count on addDTM() to throw exception if out of range
   }
 
@@ -497,37 +546,48 @@ public class DTMManagerDefault extends DTMManager
 		
     else
     {
-      // Find the DOM2DTMs wrapped around this Document (if any)
-      // and check whether they contain the Node in question.
+      // Find the DOM2DTMs wrapped around this node or one of its
+      // ancestors, and check whether they contain the Node in question.
+      // (DOM2DTM.getHandleOfNode finds a node only by walking up from it
+      // to the DTM's root, so no other DOM2DTM can hold it.)
       //
       // NOTE that since a DOM2DTM may represent a subtree rather
       // than a full document, we have to be prepared to check more
-      // than one -- and there is no guarantee that we will find
-      // one that contains ancestors or siblings of the node we're
-      // seeking.
-      //
-      // %REVIEW% We could search for the one which contains this
-      // node at the deepest level, and thus covers the widest
-      // subtree, but that's going to entail additional work
-      // checking more DTMs... and getHandleOfNode is not a
-      // cheap operation in most implementations.
-			//
-			// TODO: %REVIEW% If overflow addressing, we may recheck a DTM
-			// already examined. Ouch. But with the increased number of DTMs,
-			// scanning back to check this is painful. 
-			// POSSIBLE SOLUTIONS: 
-			//   Generate a list of _unique_ DTM objects?
-			//   Have each DTM cache last DOM node search?
-			int max = m_dtms.length;
-      for(int i = 0; i < max; i++)
+      // than one. They are checked in DTM ID order, the order in
+      // which every DTM used to be checked.
+      List<DOM2DTM> candidates = null;
+      for (Node cursor = node; cursor != null;
+           cursor = (cursor.getNodeType() != Node.ATTRIBUTE_NODE)
+             ? cursor.getParentNode()
+             : ((org.w3c.dom.Attr) cursor).getOwnerElement())
+      {
+        List<DOM2DTM> rooted = m_dom2dtmsByRoot.get(cursor);
+        if (rooted != null)
         {
-          DTM thisDTM=m_dtms[i];
-          if((null != thisDTM) && thisDTM instanceof DOM2DTM)
-          {
-            int handle=((DOM2DTM)thisDTM).getHandleOfNode(node);
-            if(handle!=DTM.NULL) return handle;
-          }
-         }
+          if (candidates == null)
+            candidates = new ArrayList<DOM2DTM>(rooted);
+          else
+            candidates.addAll(rooted);
+        }
+      }
+      if (candidates != null)
+      {
+        if (candidates.size() > 1)
+        {
+          Collections.sort(candidates, new Comparator<DOM2DTM>() {
+            public int compare(DOM2DTM a, DOM2DTM b) {
+              return Integer.compare(baseDTMID(a), baseDTMID(b));
+            }
+          });
+        }
+        for (DOM2DTM thisDTM : candidates)
+        {
+          if (m_dtms[baseDTMID(thisDTM)] != thisDTM)
+            continue; // its ID was given to another DTM without a release
+          int handle = thisDTM.getHandleOfNode(node);
+          if (handle != DTM.NULL) return handle;
+        }
+      }
 
 			// Not found; generate a new DTM.
 			//
@@ -736,16 +796,37 @@ public class DTMManagerDefault extends DTMManager
 		{
 			org.docx4j.org.apache.xml.utils.SuballocatedIntVector ids=((DTMDefaultBase)dtm).getDTMIDs();
 			for(int i=ids.size()-1;i>=0;--i)
-				m_dtms[ids.elementAt(i)>>>DTMManager.IDENT_DTM_NODE_BITS]=null;
+			{
+				int id = ids.elementAt(i)>>>DTMManager.IDENT_DTM_NODE_BITS;
+				m_dtms[id]=null;
+				m_firstFreeDTMIDHint = Math.max(1, Math.min(m_firstFreeDTMIDHint, id));
+			}
 		}
 		else
 		{
 			int i = getDTMIdentity(dtm);
 		    if (i >= 0)
 			{
-				m_dtms[i >>> DTMManager.IDENT_DTM_NODE_BITS] = null;
+				int id = i >>> DTMManager.IDENT_DTM_NODE_BITS;
+				m_dtms[id] = null;
+				m_firstFreeDTMIDHint = Math.max(1, Math.min(m_firstFreeDTMIDHint, id));
 			}
 		}
+
+    if (dtm instanceof DOM2DTM)
+    {
+      Object[] rootAndId = m_dom2dtmRootAndId.remove(dtm);
+      if (rootAndId != null)
+      {
+        List<DOM2DTM> rooted = m_dom2dtmsByRoot.get(rootAndId[0]);
+        if (rooted != null)
+        {
+          rooted.remove(dtm);
+          if (rooted.isEmpty())
+            m_dom2dtmsByRoot.remove(rootAndId[0]);
+        }
+      }
+    }
 
     dtm.documentRelease();
     return true;
