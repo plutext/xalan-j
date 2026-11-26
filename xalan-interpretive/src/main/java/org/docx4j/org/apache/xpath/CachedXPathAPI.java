@@ -295,10 +295,11 @@ public class CachedXPathAPI
 
   /**
    *   Evaluate XPath string to an XObject.
-   *   XPath namespace prefixes are resolved from the namespaceNode.
-   *   The implementation of this is a little slow, since it creates
-   *   a number of objects each time it is called.  This could be optimized
-   *   to keep the same objects around, but then thread-safety issues would arise.
+   *   XPath namespace prefixes are resolved by the prefixResolver.
+   *   The XPath string is compiled on each call, but it is evaluated in this
+   *   object's {@link XPathContext}, as the other overloads are, so the DTM built
+   *   for a document on the first call is reused by later calls on the same
+   *   document. If the document changes, use a new CachedXPathAPI.
    *
    *   @param contextNode The node to start searching from.
    *   @param str A valid XPath string.
@@ -326,10 +327,6 @@ public class CachedXPathAPI
     //    XPathContext should be done away with.)
     // Create the XPath object.
     XPath xpath = new XPath(str, null, prefixResolver, XPath.SELECT, null);
-
-    // Create an XPathContext that doesn't support pushing and popping of
-    // variable resolution scopes.  Sufficient for simple XPath 1.0 expressions.
-    XPathContext xpathSupport = new XPathContext(false);
 
     // Execute the XPath, and have it return the result
     int ctxtNode = xpathSupport.getDTMHandleFromNode(contextNode);

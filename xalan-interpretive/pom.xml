@@ -51,6 +51,12 @@
 	<!-- IncrementalSAXSource_Xerces depends on Xerces, but thats moved to currently 
 		unused module xalan-interpretive-xerces -->
         
+		<dependency>
+			<groupId>junit</groupId>
+			<artifactId>junit</artifactId>
+			<version>4.13.2</version>
+			<scope>test</scope>
+		</dependency>
         
   </dependencies>
 
