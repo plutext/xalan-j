@@ -453,7 +453,8 @@ class Lexer
     {
       m_processor.m_token =
         (String) m_compiler.getTokenQueue().elementAt(m_processor.m_queueMark++);
-      m_processor.m_tokenChar = m_processor.m_token.charAt(0);
+      m_processor.m_tokenChar =
+        m_processor.tokenCharAt(m_processor.m_queueMark - 1);
     }
     else
     {

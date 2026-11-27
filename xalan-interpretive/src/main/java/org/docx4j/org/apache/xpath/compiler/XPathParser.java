@@ -56,9 +56,17 @@ public class XPathParser
   /**
    * The first char in m_token, the theory being that this
    * is an optimization because we won't have to do charAt(0) as
-   * often.
+   * often. The parser classifies the token by it, so for the namespace
+   * part of a QName it is NAMESPACE_TOKEN_CHAR instead: see tokenCharAt.
    */
   transient char m_tokenChar = 0;
+
+  /**
+   * m_tokenChar for the namespace part of a QName. Any letter would do: the
+   * parser tests m_tokenChar against no letter, and reads a letter-led token
+   * as a name, as it would the prefix.
+   */
+  static final char NAMESPACE_TOKEN_CHAR = 'n';
 
   /**
    * The position in the token queue is tracked by m_queueMark.
@@ -423,7 +431,7 @@ public class XPathParser
     if (m_queueMark < m_ops.getTokenQueueSize())
     {
       m_token = (String) m_ops.m_tokenQueue.elementAt(m_queueMark++);
-      m_tokenChar = m_token.charAt(0);
+      m_tokenChar = tokenCharAt(m_queueMark - 1);
     }
     else
     {
@@ -470,13 +478,50 @@ public class XPathParser
       m_queueMark--;
 
       m_token = (String) m_ops.m_tokenQueue.elementAt(m_queueMark);
-      m_tokenChar = m_token.charAt(0);
+      m_tokenChar = tokenCharAt(m_queueMark);
     }
     else
     {
       m_token = null;
       m_tokenChar = 0;
     }
+  }
+
+  /**
+   * The character by which the parser classifies the token at the given
+   * position in the token queue: the token's first character, unless the
+   * token is the namespace part of a QName.
+   *
+   * The Lexer puts a QName's namespace URI in the token queue where its
+   * prefix was, followed by a ':' token. A namespace URI can start with any
+   * character; SharePoint's GUID namespaces often start with a digit. Taken
+   * by its first character, such a URI was read as a number, '-', '.', '@',
+   * '$' and so on, so an XPath that used its prefix failed to compile
+   * (docx4j issue 105, JDK-6919625). It is classified as a letter instead,
+   * as the prefix would have been.
+   *
+   * A token followed by a single ':' token is always the namespace part of
+   * a QName: the Lexer queues ':' only after one, and an axis's '::' is a
+   * token of its own. The exception is "*", the namespace wildcard, which
+   * the Lexer doesn't resolve and NodeTest handles as '*'.
+   *
+   * @param pos The token's position in the token queue.
+   *
+   * @return The character to classify the token by.
+   */
+  final char tokenCharAt(int pos)
+  {
+
+    String token = (String) m_ops.m_tokenQueue.elementAt(pos);
+
+    if ((pos + 1 < m_ops.getTokenQueueSize())
+            && ":".equals(m_ops.m_tokenQueue.elementAt(pos + 1))
+            && !"*".equals(token))
+    {
+      return NAMESPACE_TOKEN_CHAR;
+    }
+
+    return token.charAt(0);
   }
 
   /**
@@ -1717,7 +1762,7 @@ public class XPathParser
     // transition... but it gets real hairy if you try 
     // to do it in basis().
     else if (tokenIs('*') || tokenIs('@') || tokenIs('_')
-             || (m_token!= null && Character.isLetter(m_token.charAt(0))))
+             || (m_token!= null && Character.isLetter(m_tokenChar)))
     {
       Basis();
 
