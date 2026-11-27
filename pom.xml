@@ -2,19 +2,17 @@
 <project xmlns="http://maven.apache.org/POM/4.0.0" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 http://maven.apache.org/maven-v4_0_0.xsd">
 
   <modelVersion>4.0.0</modelVersion>
-  
-  <parent>
-    <groupId>org.sonatype.oss</groupId>
-    <artifactId>oss-parent</artifactId>
-    <version>9</version>
-  </parent>
+
+  <!-- No org.sonatype.oss:oss-parent: it deployed to oss.sonatype.org, which is retired.
+       Publishing is configured below as in docx4j's pom (nexus-staging-maven-plugin
+       against the Central Portal's OSSRH Staging API); see "Release" in README.md. -->
 
     <groupId>org.docx4j.org.apache</groupId>
 	<artifactId>xalan-parent</artifactId>	
-	<version>11.0.1-SNAPSHOT</version>
+	<version>${revision}</version>
 	
 	<properties>
-		<revision>11.0.0-SNAPSHOT</revision>
+		<revision>11.0.1</revision>
 	    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 	    <!-- github server corresponds to entry in ~/.m2/settings.xml -->
 	    <github.global.server>github</github.global.server>
@@ -33,9 +31,10 @@
              To see these, search for apache.xalan in apache.xpath -->
         <module>xalan-interpretive</module>
         <!-- <module>xalan-interpretive-xerces</module>  -->
-        <!-- <module>xalan-metainf</module> in 11.0.0, resources are in xalan-interpretive -->  
-        <module>xalan-bundled-jar</module>
-        
+        <!-- <module>xalan-metainf</module> in 11.0.0, resources are in xalan-interpretive -->
+        <!-- <module>xalan-bundled-jar</module> not built: nothing uses its shaded jar, which was never published
+             and carried xalan-interpretive's module descriptor and slf4j-api -->
+
         <!-- 
 	        <module>xalan-sample-servlet</module>
 	        <module>xalan-sample-translets</module>
@@ -79,13 +78,44 @@
 	</developers>
 	
 	<scm>
+		<connection>scm:git:https://github.com/plutext/xalan-j.git</connection>
 		<developerConnection>scm:git|git@github.com:plutext/xalan-j.git</developerConnection>
+		<url>https://github.com/plutext/xalan-j</url>
 	  <tag>HEAD</tag>
   </scm>
+
+	<distributionManagement>
+		<!-- A -SNAPSHOT version deploys to the Central Portal's snapshot repository, with the ossrh
+		     server's Portal user token in ~/.m2/settings.xml, as docx4j does. A release goes through
+		     the staging API (nexus-staging-maven-plugin, below). The namespace needs "Enable SNAPSHOTs"
+		     in the Portal for snapshots; they are kept 90 days.
+		     https://central.sonatype.org/publish/publish-portal-snapshots/ -->
+		<snapshotRepository>
+			<id>ossrh</id>
+			<name>Central Portal Snapshots</name>
+			<url>https://central.sonatype.com/repository/maven-snapshots/</url>
+		</snapshotRepository>
+	</distributionManagement>
 
 
 	<build>
 		<plugins>
+			<!-- As in docx4j's pom. With extensions, this replaces maven-deploy-plugin for every module:
+			     "mvn clean deploy -P release" stages the release through the Central Portal's OSSRH
+			     Staging API and, once validated, publishes it.
+			     https://central.sonatype.org/publish/publish-portal-ossrh-staging-api/ -->
+			<plugin>
+				<groupId>org.sonatype.plugins</groupId>
+				<artifactId>nexus-staging-maven-plugin</artifactId>
+				<version>1.7.0</version>
+				<extensions>true</extensions>
+				<configuration>
+					<serverId>ossrh</serverId>
+					<nexusUrl>https://ossrh-staging-api.central.sonatype.com</nexusUrl>
+					<autoReleaseAfterClose>true</autoReleaseAfterClose>
+				</configuration>
+			</plugin>
+
 			<plugin>
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-compiler-plugin</artifactId>
@@ -180,17 +210,9 @@
         
         <pluginManagement>
             <plugins>
-                <plugin>
-                    <groupId>org.apache.maven.plugins</groupId>
-                    <artifactId>maven-release-plugin</artifactId>
-                    <version>2.5.3</version>
-                    <configuration>
-                        <mavenExecutorId>forked-path</mavenExecutorId>
-                        <useReleaseProfile>false</useReleaseProfile>
-                        <arguments>${arguments} -Psonatype-oss-release</arguments>
-                    </configuration>
-                </plugin>
-                
+				<!-- maven-release-plugin is no longer configured: as in docx4j, the version is set by hand
+				     and the release is "mvn clean deploy -P release" (README.md). -->
+
 				<plugin>
 					<groupId>org.eclipse.m2e</groupId>
 					<artifactId>lifecycle-mapping</artifactId>
@@ -230,6 +252,50 @@
 			<artifactId>slf4j-api</artifactId>
 			<version>1.8.0-beta4</version> <!-- keep this same version as docx4j -->
 		</dependency>
-		
+
 	</dependencies>
+
+	<profiles>
+		<!-- mvn clean deploy -P release: adds the sources jar and signs every artifact, as Maven Central
+		     requires (javadoc jars are made in every build, above). As in docx4j's release profile. -->
+		<profile>
+			<id>release</id>
+			<build>
+				<plugins>
+					<plugin>
+						<artifactId>maven-source-plugin</artifactId>
+						<version>3.0.1</version>
+						<executions>
+							<execution>
+								<goals>
+									<goal>jar-no-fork</goal>
+								</goals>
+							</execution>
+						</executions>
+					</plugin>
+
+					<plugin>
+						<groupId>org.apache.maven.plugins</groupId>
+						<artifactId>maven-gpg-plugin</artifactId>
+						<version>1.5</version>
+						<executions>
+							<execution>
+								<id>sign-artifacts</id>
+								<phase>verify</phase>
+								<goals>
+									<goal>sign</goal>
+								</goals>
+								<configuration>
+									<gpgArguments>
+										<arg>--pinentry-mode</arg>
+										<arg>loopback</arg>
+									</gpgArguments>
+								</configuration>
+							</execution>
+						</executions>
+					</plugin>
+				</plugins>
+			</build>
+		</profile>
+	</profiles>
 </project>

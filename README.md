@@ -25,6 +25,27 @@ mvn clean
 mvn install
 ```
 
+## Release
+
+Releases go to Maven Central as docx4j's do: `nexus-staging-maven-plugin`, through the Central Portal's
+[OSSRH Staging API](https://central.sonatype.org/publish/publish-portal-ossrh-staging-api/).
+You need the `ossrh` server (the Portal user token) in `~/.m2/settings.xml` and the gpg signing key.
+Use Java 12 or later, with `JAVA_HOME` set, because the javadoc plugin needs it.
+
+1. Set the release version as `<revision>` in the root pom, without `-SNAPSHOT`. Every pom takes its version from
+   it (`${revision}`), and flatten-maven-plugin writes the actual version into the poms that are installed and
+   deployed.
+2. Commit, then run `mvn clean deploy -P release`. gpg asks for the passphrase.
+   With `autoReleaseAfterClose`, the release is published once Central has validated it.
+3. Tag the release commit `xalan-parent-11.0.1`, set `<revision>` to the next `-SNAPSHOT` version, commit, and push
+   the branch and the tag.
+
+Notes:
+
+- **Failed deploys:** don't resume a failed deploy with `-rf`. The modules before the failure would not be uploaded.
+- **Snapshots:** the same command deploys a `-SNAPSHOT` version to the Central Portal's snapshot repository. This
+  needs "Enable SNAPSHOTs" on the namespace in the Portal.
+
 ## Maven Modules
 
 * xalan-serializer
@@ -32,7 +53,7 @@ mvn install
 * xalan-interpretive (including xpath)
 * xalan-interpretive-xerces (currently not used)
 * xalan-xsltc (including java_cup.runtime)
-* xalan-bundled-jar (builds a shaded jar containing serializer, interpreter, xpath and xsltc)
+* xalan-bundled-jar (currently not built; made a shaded jar containing serializer, interpreter and xpath)
 
 ## xalan-xsltc dependencies
 
