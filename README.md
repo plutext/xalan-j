@@ -37,8 +37,9 @@ Use Java 12 or later, with `JAVA_HOME` set, because the javadoc plugin needs it.
    deployed.
 2. Commit, then run `mvn clean deploy -P release`. gpg asks for the passphrase.
    With `autoReleaseAfterClose`, the release is published once Central has validated it.
-3. Tag the release commit `xalan-parent-11.0.1`, set `<revision>` to the next `-SNAPSHOT` version, commit, and push
-   the branch and the tag.
+3. Tag the release commit `docx4j-xalan-<version>` (for example `docx4j-xalan-11.0.1`), set `<revision>` to the next
+   `-SNAPSHOT` version, commit, and push the branch and the tag. (Releases up to 11.0.0 were tagged
+   `xalan-parent-<version>`.)
 
 Notes:
 
