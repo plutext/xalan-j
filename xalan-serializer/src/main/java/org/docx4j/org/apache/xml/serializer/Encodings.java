@@ -25,6 +25,7 @@ import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.io.UnsupportedEncodingException;
 import java.io.Writer;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.Hashtable;
@@ -360,6 +361,7 @@ public final class Encodings extends Object
                         highChar = 0;
                     }
                     String mimeNames = val.substring(0, len);
+                    final String charsetName = charsetNameFor(javaName, mimeNames);
                     StringTokenizer st =
                         new StringTokenizer(mimeNames, ",");
                     for (boolean first = true;
@@ -367,7 +369,7 @@ public final class Encodings extends Object
                         first = false)
                     {
                         mimeName = st.nextToken();
-                        EncodingInfo ei = new EncodingInfo(mimeName, javaName, highChar);
+                        EncodingInfo ei = new EncodingInfo(mimeName, charsetName, highChar);
                         encodingInfo_list.add(ei);
                         _encodingTableKeyMime.put(mimeName.toUpperCase(), ei);
                         if (first)
@@ -391,6 +393,48 @@ public final class Encodings extends Object
         }
     }
     
+    /**
+     * The Java name that the EncodingInfo objects for a line of
+     * Encodings.properties use: the line's Java name if Java knows it, or
+     * else the name of the charset of the first of its Mime names that Java
+     * knows. Several lines can name one encoding, some with a Java name that
+     * Java doesn't know (8859-1 and ISO8859_1 both name ISO-8859-1), and
+     * whichever line is read last gives the encoding its EncodingInfo. An
+     * EncodingInfo whose Java name Java doesn't know finds no character in
+     * its encoding, so the serializer writes every character it asks about
+     * as a character reference: each one above ASCII in xml and html output,
+     * and each one in text output. If Java knows none of the line's names,
+     * the line's Java name is used, as before.
+     *
+     * @param javaName the Java name, the property's key
+     * @param mimeNames the comma separated Mime names
+     */
+    private static String charsetNameFor(String javaName, String mimeNames)
+    {
+        if (isKnownCharset(javaName))
+            return javaName;
+        StringTokenizer st = new StringTokenizer(mimeNames, ",");
+        while (st.hasMoreTokens())
+        {
+            String mimeName = st.nextToken();
+            if (isKnownCharset(mimeName))
+                return Charset.forName(mimeName).name();
+        }
+        return javaName;
+    }
+
+    private static boolean isKnownCharset(String name)
+    {
+        try
+        {
+            return Charset.isSupported(name);
+        }
+        catch (IllegalArgumentException e) // an illegal charset name
+        {
+            return false;
+        }
+    }
+
     /**
      * Get the length of the Mime names within the property value
      * @param val The value of the property, which should contain a comma
