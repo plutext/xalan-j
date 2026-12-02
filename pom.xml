@@ -12,7 +12,7 @@
 	<version>${revision}</version>
 	
 	<properties>
-		<revision>11.0.2-SNAPSHOT</revision>
+		<revision>11.0.2</revision>
 	    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
 	    <!-- github server corresponds to entry in ~/.m2/settings.xml -->
 	    <github.global.server>github</github.global.server>

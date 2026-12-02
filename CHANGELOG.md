@@ -2,6 +2,31 @@ CHANGELOG
 =========
 
 
+Version 11.0.2
+===============
+
+Release date
+------------
+
+3 December 2026
+
+
+Contributors to this release
+----------------------------
+
+Jason Harrop
+
+Claude Opus 5.5
+
+
+Changes in Version 11.0.2
+--------------------------
+
+### Serializer
+- The serializer looks up whether a character is in the output encoding in a table, not a chain of ranges, so text with many distinct characters no longer overflows the stack, and a lookup no longer slows down as more distinct characters are written.
+- Output in ISO-8859-1 to -9, ISO-8859-11 and MacRoman writes the characters those encodings contain as themselves, not as character references. Text output in them is no longer all character references.
+
+
 Version 11.0.1
 ===============
 
