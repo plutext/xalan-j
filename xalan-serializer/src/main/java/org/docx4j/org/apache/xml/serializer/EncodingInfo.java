@@ -20,6 +20,7 @@
  */
 package org.docx4j.org.apache.xml.serializer;
 
+import java.util.concurrent.atomic.AtomicReferenceArray;
 
 /**
  * Holds information about a given encoding, which is the Java name for the
@@ -36,20 +37,9 @@ package org.docx4j.org.apache.xml.serializer;
  * </pre>
  * which can be called if the two characters from a high/low surrogate pair.
  * <p>
- * An EncodingInfo object is a node in a binary search tree. Such a node
- * will answer if a character is in the encoding, and do so for a given
- * range of unicode values (<code>m_first</code> to
- * <code>m_last</code>). It will handle a certain range of values
- * explicitly (<code>m_explFirst</code> to <code>m_explLast</code>).
- * If the unicode point is before that explicit range, that is it
- * is in the range <code>m_first <= value < m_explFirst</code>, then it will delegate to another EncodingInfo object for The root
- * of such a tree, m_before.  Likewise for values in the range 
- * <code>m_explLast < value <= m_last</code>, but delgating to <code>m_after</code>
- * <p>
- * Actually figuring out if a code point is in the encoding is expensive. So the
- * purpose of this tree is to cache such determinations, and not to build the
- * entire tree of information at the start, but only build up as much of the 
- * tree as is used during the transformation.
+ * Actually figuring out if a code point is in the encoding is expensive. So
+ * an EncodingInfo caches the answer for each code point in a table, which it
+ * builds up only as far as the characters written need.
  * <p>
  * This Class is not a public API, and should only be used internally within
  * the serializer.
@@ -178,231 +168,117 @@ public final class EncodingInfo extends Object
     }
 
     /**
-     * This class implements the 
+     * Caches, for each code point, whether it is in the encoding.
+     * <p>
+     * The cache is a table of blocks of BLOCK_SIZE code points, and a block is
+     * made when one of its code points is first looked up. A lookup takes the
+     * same time and stack whatever was looked up before it.
+     * <p>
+     * Encodings keeps one EncodingInfo per encoding name for the whole JVM,
+     * so serializers on different threads can look up and cache answers in
+     * the same table at the same time. A block is put in the table with
+     * compareAndSet, so no thread replaces another's block. An answer is a
+     * single byte, written after it is worked out, so a thread sees either a
+     * complete answer or none (UNKNOWN), and then works the answer out again.
+     * Every thread works out the same answer.
      */
-    private class EncodingImpl implements InEncoding {
-        
+    private final class EncodingImpl implements InEncoding {
 
+        /** log2 of BLOCK_SIZE. */
+        private static final int BLOCK_BITS = 10;
 
-        public boolean isInEncoding(char ch1) {
-            final boolean ret;
-            int codePoint = Encodings.toCodePoint(ch1);
-            if (codePoint < m_explFirst) {
-                // The unicode value is before the range
-                // that we explictly manage, so we delegate the answer.
-                
-                // If we don't have an m_before object to delegate to, make one.
-                if (m_before == null)
-                    m_before =
-                        new EncodingImpl(
-                            m_encoding,
-                            m_first,
-                            m_explFirst - 1,
-                            codePoint);
-                ret = m_before.isInEncoding(ch1);
-            } else if (m_explLast < codePoint) {
-                // The unicode value is after the range
-                // that we explictly manage, so we delegate the answer.
-                
-                // If we don't have an m_after object to delegate to, make one.
-                if (m_after == null)
-                    m_after =
-                        new EncodingImpl(
-                            m_encoding,
-                            m_explLast + 1,
-                            m_last,
-                            codePoint);
-                ret = m_after.isInEncoding(ch1);
-            } else {
-                // The unicode value is in the range we explitly handle
-                final int idx = codePoint - m_explFirst;
-                
-                // If we already know the answer, just return it.
-                if (m_alreadyKnown[idx])
-                    ret = m_isInEncoding[idx];
-                else {
-                    // We don't know the answer, so find out,
-                    // which may be expensive, then cache the answer 
-                    ret = inEncoding(ch1, m_encoding);
-                    m_alreadyKnown[idx] = true;
-                    m_isInEncoding[idx] = ret;
-                }
-            }
-            return ret;
-        }
+        /** The number of code points in a block of the table. */
+        private static final int BLOCK_SIZE = 1 << BLOCK_BITS;
 
-        public boolean isInEncoding(char high, char low) {
-            final boolean ret;
-            int codePoint = Encodings.toCodePoint(high,low);
-            if (codePoint < m_explFirst) {
-                // The unicode value is before the range
-                // that we explictly manage, so we delegate the answer.
-                
-                // If we don't have an m_before object to delegate to, make one.
-                if (m_before == null)
-                    m_before =
-                        new EncodingImpl(
-                            m_encoding,
-                            m_first,
-                            m_explFirst - 1,
-                            codePoint);
-                ret = m_before.isInEncoding(high,low);
-            } else if (m_explLast < codePoint) {
-                // The unicode value is after the range
-                // that we explictly manage, so we delegate the answer.
-                
-                // If we don't have an m_after object to delegate to, make one.
-                if (m_after == null)
-                    m_after =
-                        new EncodingImpl(
-                            m_encoding,
-                            m_explLast + 1,
-                            m_last,
-                            codePoint);
-                ret = m_after.isInEncoding(high,low);
-            } else {
-                // The unicode value is in the range we explitly handle
-                final int idx = codePoint - m_explFirst;
-                
-                // If we already know the answer, just return it.
-                if (m_alreadyKnown[idx])
-                    ret = m_isInEncoding[idx];
-                else {
-                    // We don't know the answer, so find out,
-                    // which may be expensive, then cache the answer 
-                    ret = inEncoding(high, low, m_encoding);
-                    m_alreadyKnown[idx] = true;
-                    m_isInEncoding[idx] = ret;
-                }
-            }
-            return ret;
-        }
+        /** Enough blocks for every code point, U+0000 to U+10FFFF. */
+        private static final int BLOCK_COUNT =
+            (Character.MAX_CODE_POINT + 1) >>> BLOCK_BITS;
+
+        /** A table entry before the answer is worked out. */
+        private static final byte UNKNOWN = 0;
+        private static final byte NOT_IN_ENCODING = 1;
+        private static final byte IN_ENCODING = 2;
 
         /**
          * The encoding.
          */
-        final private String m_encoding;
-        /**
-         * m_first through m_last is the range of unicode
-         * values that this object will return an answer on.
-         * It may delegate to a similar object with a different
-         * range
-         */
-        final private int m_first;
-        
-        /**
-         * m_explFirst through m_explLast is the range of unicode
-         * value that this object handles explicitly and does not
-         * delegate to a similar object.
-         */
-        final private int m_explFirst;
-        final private int m_explLast;
-        final private int m_last;
+        private final String m_encoding;
 
         /**
-         * The object, of the same type as this one,
-         * that handles unicode values in a range before
-         * the range explictly handled by this object, and
-         * to which this object may delegate.
+         * The blocks of the table, indexed by codePoint >>> BLOCK_BITS. Each
+         * holds UNKNOWN, NOT_IN_ENCODING or IN_ENCODING for each code point
+         * in it.
          */
-        private InEncoding m_before;
-        /**
-         * The object, of the same type as this one,
-         * that handles unicode values in a range after
-         * the range explictly handled by this object, and
-         * to which this object may delegate.
-         */
-        private InEncoding m_after;
-        
-        /**
-         * The number of unicode values explicitly handled
-         * by a single EncodingInfo object. This value is 
-         * tuneable, but is set to 128 because that covers the
-         * entire low range of ASCII type chars within a single
-         * object.
-         */
-        private static final int RANGE = 128;
+        private final AtomicReferenceArray<byte[]> m_blocks =
+            new AtomicReferenceArray<byte[]>(BLOCK_COUNT);
 
-        /**
-         * A flag to record if we already know the answer
-         * for the given unicode value.
-         */
-        final private boolean m_alreadyKnown[] = new boolean[RANGE];
-        /**
-         * A table holding the answer on whether the given unicode
-         * value is in the encoding.
-         */
-        final private boolean m_isInEncoding[] = new boolean[RANGE];
-        
-        private EncodingImpl() {
-            // This object will answer whether any unicode value
-            // is in the encoding, it handles values 0 through Integer.MAX_VALUE
-            this(javaName, 0, Integer.MAX_VALUE, (char) 0);
+        public boolean isInEncoding(char ch1) {
+            final int codePoint = Encodings.toCodePoint(ch1);
+            final byte[] block = block(codePoint);
+            final int idx = codePoint & (BLOCK_SIZE - 1);
+            final byte known = block[idx];
+            if (known != UNKNOWN)
+                return known == IN_ENCODING;
+            // We don't know the answer, so find out,
+            // which may be expensive, then cache the answer
+            final boolean ret = inEncoding(ch1, m_encoding);
+            block[idx] = ret ? IN_ENCODING : NOT_IN_ENCODING;
+            return ret;
         }
 
-        private EncodingImpl(String encoding, int first, int last, int codePoint) {
-            // Set the range of unicode values that this object manages
-            // either explicitly or implicitly.
-            m_first = first;
-            m_last = last;  
-                      
-            // Set the range of unicode values that this object 
-            // explicitly manages
-            m_explFirst = codePoint;
-            m_explLast = codePoint + (RANGE-1);  
-            
-            m_encoding = encoding;
-            
-            if (javaName != null)
-            {
-                // Some optimization.
-                if (0 <= m_explFirst && m_explFirst <= 127) {
-                    // This particular EncodingImpl explicitly handles
-                    // characters in the low range.
-                    if ("UTF8".equals(javaName)
-                        || "UTF-16".equals(javaName)
-                        || "ASCII".equals(javaName)
-                        || "US-ASCII".equals(javaName)
-                        || "Unicode".equals(javaName)
-                        || "UNICODE".equals(javaName)
-                        || javaName.startsWith("ISO8859")) {
-                        
-                        // Not only does this EncodingImpl object explicitly
-                        // handle chracters in the low range, it is
-                        // also one that we know something about, without
-                        // needing to call inEncoding(char ch, String encoding)
-                        // for this low range
-                        //
-                        // By initializing the table ahead of time
-                        // for these low values, we prevent the expensive
-                        // inEncoding(char ch, String encoding)
-                        // from being called, at least for these common
-                        // encodings.
-                        for (int unicode = 1; unicode < 127; unicode++) {
-                            final int idx = unicode - m_explFirst;
-                            if (0 <= idx && idx < RANGE) {
-                                m_alreadyKnown[idx] = true;
-                                m_isInEncoding[idx] = true;
-                            }
-                        }
-                    }
-                }
+        public boolean isInEncoding(char high, char low) {
+            if (!Character.isHighSurrogate(high)
+                || !Character.isLowSurrogate(low)) {
+                // Not a surrogate pair, so not one code point:
+                // work the answer out, but don't cache it.
+                return inEncoding(high, low, m_encoding);
+            }
+            final int codePoint = Encodings.toCodePoint(high, low);
+            final byte[] block = block(codePoint);
+            final int idx = codePoint & (BLOCK_SIZE - 1);
+            final byte known = block[idx];
+            if (known != UNKNOWN)
+                return known == IN_ENCODING;
+            final boolean ret = inEncoding(high, low, m_encoding);
+            block[idx] = ret ? IN_ENCODING : NOT_IN_ENCODING;
+            return ret;
+        }
 
-                /* A little bit more than optimization.
-                 * 
-                 * We will say that any character is in the encoding if
-                 * we don't have an encoding.
-                 * This is meaningful when the serializer is being used
-                 * in temporary output state, where we are not writing to
-                 * the final output tree.  It is when writing to the
-                 * final output tree that we need to worry about the output
-                 * encoding
-                 */
-                if (javaName == null) {
-                    for (int idx = 0; idx < m_alreadyKnown.length; idx++) {
-                        m_alreadyKnown[idx] = true;
-                        m_isInEncoding[idx] = true;
-                    }
+        /**
+         * The block of the table that holds the code point, made if there
+         * isn't one yet.
+         */
+        private byte[] block(int codePoint) {
+            final int b = codePoint >>> BLOCK_BITS;
+            final byte[] block = m_blocks.get(b);
+            if (block != null)
+                return block;
+            m_blocks.compareAndSet(b, null, new byte[BLOCK_SIZE]);
+            return m_blocks.get(b);
+        }
+
+        private EncodingImpl() {
+            m_encoding = javaName;
+
+            if (javaName != null) {
+                // Some optimization.
+                if ("UTF8".equals(javaName)
+                    || "UTF-16".equals(javaName)
+                    || "ASCII".equals(javaName)
+                    || "US-ASCII".equals(javaName)
+                    || "Unicode".equals(javaName)
+                    || "UNICODE".equals(javaName)
+                    || javaName.startsWith("ISO8859")) {
+
+                    // For these common encodings we know, without
+                    // calling the expensive
+                    // inEncoding(char ch, String encoding),
+                    // that the characters in the low range are in the
+                    // encoding, so fill those entries ahead of time.
+                    final byte[] block = new byte[BLOCK_SIZE];
+                    for (int unicode = 1; unicode < 127; unicode++)
+                        block[unicode] = IN_ENCODING;
+                    m_blocks.set(0, block);
                 }
             }
         }

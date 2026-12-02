@@ -41,9 +41,10 @@ mvn test -pl xalan-interpretive -am -Dtest=DTMManagerDefaultLookupTest -Dsurefir
   (`/usr/lib/jvm/java-21-openjdk` here), so set it for anything that runs `package` or later.
 - **Target:** The compiler uses `<release>11</release>`, and the enforcer fails the build on any dependency
   bytecode newer than Java 11. Don't use APIs added after Java 11.
-- **Tests:** There are three JUnit 4 test classes in `xalan-interpretive`: `DTMManagerDefaultLookupTest`,
-  `CachedXPathAPITest` and `compiler.NamespaceURITokenTest`. The conformance suite lives in a separate repo,
-  https://github.com/plutext/xalan-test.
+- **Tests:** The JUnit 4 tests are `EncodingInfoTest` in `xalan-serializer` (it compares `EncodingInfo` with
+  `ChainedEncodingInfo`, a test-only copy of the implementation before 11.0.2), and `DTMManagerDefaultLookupTest`,
+  `CachedXPathAPITest`, `compiler.NamespaceURITokenTest` and `transformer.DistinctCharactersSerializationTest` in
+  `xalan-interpretive`. The conformance suite lives in a separate repo, https://github.com/plutext/xalan-test.
 - **Publishing:** releases use docx4j's mechanism: `nexus-staging-maven-plugin` against the Central Portal's OSSRH
   Staging API, run as `mvn clean deploy -P release`. README.md's "Release" section has the steps. A deploy publishes
   (and a `-SNAPSHOT` deploy goes straight to the Central Portal's snapshot repository), so never run `deploy` without
